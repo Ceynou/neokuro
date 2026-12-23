@@ -44,6 +44,10 @@ neokuro --parent_dir /path/to/manga
 
 This will generate mokuro files for each volume in the /path/to/manga folder which can be used with [mokuro reader](https://reader.mokuro.app).
 
+With [neocr](https://github.com/Ceynou/neocr) as the server, pages are queued: several are sent ahead, so the next page is prepared while the current one is read. Other servers get one page at a time.
+
+If a page cannot be read, the error is shown, the other volumes are still processed and no mokuro file is written for that volume.
+
 ## Resuming interrupted runs
 
 OCR processing a large amount of volumes can take a long time. If you're worried about the process being interrupted, you can pass the `--save_ocr` flag:

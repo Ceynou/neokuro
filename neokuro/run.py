@@ -1,13 +1,14 @@
 import argparse
 import json
 import logging
+import sys
 import tempfile
 import uuid
 import zipfile
 from pathlib import Path
 
 from neokuro.converter import generate_mokuro_volume
-from neokuro.owosocket import OwocrResult, OwocrWebsocket
+from neokuro.owosocket import OwocrResult, OwocrWebsocket, PageError
 
 
 logging.basicConfig(
@@ -22,6 +23,10 @@ IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".avif", ".jxl")
 ARCHIVE_SUFFIXES = (".cbz", ".zip")
 TEMP_DIRECTORY_PREFIX = "neokuro_"
 OCR_DIRECTORY_NAME = "_ocr"
+
+
+class VolumeError(Exception):
+    """A volume that cannot be turned into a complete mokuro file."""
 
 
 def _get_volume_name(volume: Path) -> str:
@@ -52,6 +57,9 @@ def _load_cached_page(ocr_cache_dir: Path, filename: str) -> OwocrResult | None:
     except (OSError, json.JSONDecodeError):
         return None
 
+    if not isinstance(json_data, dict) or "image_properties" not in json_data:
+        return None  # Older versions also saved the server's error messages
+
     return {"filename": filename, "json_data": json_data}
 
 
@@ -67,25 +75,33 @@ def _process_directory(
     volume_path: Path,
     ocr_cache_dir: Path | None = None,
 ) -> list[OwocrResult]:
-    results: list[OwocrResult] = []
+    pages = [p for p in sorted(volume_path.iterdir())
+             if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES]
+    results: dict[str, OwocrResult] = {}
 
-    for p in sorted(volume_path.iterdir()):
-        if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES:
-            if ocr_cache_dir is not None:
-                cached_result = _load_cached_page(ocr_cache_dir, p.name)
-                if cached_result is not None:
-                    log.info(f"Using cached OCR data for {p.name}")
-                    results.append(cached_result)
-                    continue
+    if ocr_cache_dir is not None:
+        for p in pages:
+            cached_result = _load_cached_page(ocr_cache_dir, p.name)
+            if cached_result is not None:
+                log.info(f"Using cached OCR data for {p.name}")
+                results[p.name] = cached_result
 
-            result = owo_socket.process_image(p)
+    failed = 0
+    to_read = [p for p in pages if p.name not in results]
+    for number, (p, result) in enumerate(owo_socket.process_images(to_read), 1):
+        if isinstance(result, PageError):
+            log.error(f"[{number}/{len(to_read)}] {p.name}: {result}")
+            failed += 1
+            continue
 
-            if ocr_cache_dir is not None:
-                _save_cached_page(ocr_cache_dir, result)
+        log.info(f"[{number}/{len(to_read)}] {p.name}")
+        if ocr_cache_dir is not None:
+            _save_cached_page(ocr_cache_dir, result)
+        results[p.name] = result
 
-            results.append(result)
-
-    return results
+    if failed:
+        raise VolumeError(f"{failed} of {len(pages)} pages could not be read")
+    return [results[p.name] for p in pages]
 
 
 def _process_file(
@@ -163,6 +179,7 @@ def run():
 
     owo_socket = OwocrWebsocket(args.port)
 
+    failed_volumes: list[str] = []
     for volume_path in volume_paths:
         volume_name = _get_volume_name(volume_path)
         log.info(f"Starting volume: {volume_name}")
@@ -170,27 +187,35 @@ def run():
         ocr_cache_dir = _get_ocr_cache_dir(volume_path) if args.save_ocr else None
 
         owocr_json_pages: list[OwocrResult] = []
-        if volume_path.is_dir():
-            owocr_json_pages = _process_directory(owo_socket, volume_path, ocr_cache_dir)
-        elif _is_supported_archive(volume_path):
-            owocr_json_pages = _process_file(owo_socket, volume_path, ocr_cache_dir)
-        else:
-            log.warning(f"Skipping unsupported volume: {volume_path}")
+        try:
+            if volume_path.is_dir():
+                owocr_json_pages = _process_directory(owo_socket, volume_path, ocr_cache_dir)
+            elif _is_supported_archive(volume_path):
+                owocr_json_pages = _process_file(owo_socket, volume_path, ocr_cache_dir)
+            else:
+                log.warning(f"Skipping unsupported volume: {volume_path}")
+                continue
+        except VolumeError as error:
+            log.error(f"No mokuro file for {volume_name}: {error}")
+            failed_volumes.append(volume_name)
             continue
 
         output_mokuro_path = volume_path.parent / f"{volume_name}.mokuro"
 
+        mokuro_data = generate_mokuro_volume(
+            title=metadata['title'],
+            title_uuid=str(metadata['title_uuid']),
+            volume_name=volume_name,
+            volume_json_data=owocr_json_pages,
+        )
         with open(output_mokuro_path, 'w', encoding='utf-8') as f:
-            mokuro_data = generate_mokuro_volume(
-                title=metadata['title'],
-                title_uuid=str(metadata['title_uuid']),
-                volume_name=volume_name,
-                volume_json_data=owocr_json_pages,
-            )
             json.dump(mokuro_data, f, ensure_ascii=False)
 
         log.info(f"Generated {output_mokuro_path.name}")
 
-    log.info("All volumes successfully generated.")
-
     owo_socket.close()
+
+    if failed_volumes:
+        log.error(f"{len(failed_volumes)} volume(s) not generated: {', '.join(failed_volumes)}")
+        sys.exit(1)
+    log.info("All volumes successfully generated.")
