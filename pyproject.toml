@@ -1,7 +1,7 @@
 [project]
 name = "neokuro"
 version = "0.1.2"
-description = "Generate mokuro files using owocr"
+description = "Generate mokuro files using neocr"
 readme = "README.md"
 authors = [
     { name = "kamperemu" }
