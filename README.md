@@ -1,6 +1,6 @@
 # neokuro
 
-Generate [mokuro](https://github.com/kha-white/mokuro) files using [owocr](https://github.com/AuroraWright/owocr) as the OCR backend.
+Generate [mokuro](https://github.com/kha-white/mokuro) files using [neocr](https://github.com/Ceynou/neocr) as the OCR backend.
 
 ## Install Instructions
 
@@ -18,12 +18,12 @@ uv tool install "neokuro[pdf] @ git+https://github.com/Ceynou/neokuro"
 
 ## Usage Instructions
 
-Install and open owocr with read_from = websocket, write_to = websocket, output_format = json (cli argument or config file/editor) and keep it open in the background.
+Install [neocr](https://github.com/Ceynou/neocr) with at least one OCR engine (see its README), then open it with read_from = websocket, write_to = websocket, output_format = json (cli argument or config file/editor) and keep it open in the background.
 
-If you're running owocr through cli you can run:
+If you're running neocr through cli you can run:
 
 ```
-owocr -r websocket -w websocket -of json
+neocr -r websocket -w websocket -of json
 ```
 
 If your directory structure looks somewhat like this:
@@ -50,7 +50,7 @@ neokuro --parent_dir /path/to/manga
 
 This will generate mokuro files for each volume in the /path/to/manga folder which can be used with [mokuro reader](https://reader.mokuro.app).
 
-With [neocr](https://github.com/Ceynou/neocr) as the server, pages are queued: several are sent ahead, so the next page is prepared while the current one is read. Other servers get one page at a time.
+With neocr as the server, pages are queued: several are sent ahead, so the next page is prepared while the current one is read. Other servers get one page at a time.
 
 If a page cannot be read, the error is shown, the other volumes are still processed and no mokuro file is written for that volume.
 
